@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>TwRC RAT</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 60rem; }
+    table { border-collapse: collapse; margin-bottom: 0.4rem; }
+    th, td { border: 1px solid #999; padding: 0.3rem 0.6rem; text-align: center; font-size: 0.9rem; }
+    th.label, td.label { text-align: left; }
+    h2 { margin: 1.6rem 0 0.2rem; font-size: 1.1rem; }
+    .unit, .note { font-weight: normal; font-style: italic; font-size: 0.85rem; }
+    .why { font-size: 0.85rem; margin: 0.1rem 0; }
+    /* score colours, as in the RAT */
+    .s0 { background: #fff; }
+    .s1 { background: #ffff66; }
+    .s2 { background: #ffe14d; }
+    .s3 { background: #ffc000; }
+    .s4 { background: #ff9900; }
+    .s5 { background: #ff3300; color: #fff; }
+    /* restriction tiers */
+    .none { background: #fff; }
+    .tier1 { background: #ffff66; }
+    .tier2 { background: #ffc000; }
+    .no_rowing { background: #ff3300; color: #fff; }
+    .hit { outline: 3px solid #000; outline-offset: -3px; }
+    /* one continuous outline around the current column of the restrictions table */
+    .col-hit { border-left: 3px solid #000; border-right: 3px solid #000; }
+    .col-hit.col-top { border-top: 3px solid #000; }
+    .col-hit.col-bottom { border-bottom: 3px solid #000; }
+    .reading { display: block; font-size: 0.75rem; font-weight: normal; }
+    .total { font-size: 1.2rem; margin-top: 1.6rem; }
+    td.url { word-break: break-all; font-size: 0.8rem; }
+    /* tide chart (dataviz reference palette: line = series 1, windows = series 2/3 washes) */
+    .tide-chart { position: relative; margin: 0.8rem 0 0.4rem; }
+    .chart-title { font-size: 0.9rem; font-weight: bold; margin: 0 0 0.2rem; }
+    .tide-chart svg { width: 100%; height: auto; display: block; font-family: system-ui, sans-serif; touch-action: pan-y; }
+    .tide-chart svg:focus { outline: 2px solid #257de0; outline-offset: 2px; }
+    .tide-chart .grid { stroke: #e7e7e7; stroke-width: 1; }
+    .tide-chart .axis { stroke: #c2c2c2; stroke-width: 1; }
+    .tide-chart .tick { fill: #666; font-size: 11px; font-variant-numeric: tabular-nums; }
+    .tide-chart .chart-label { fill: #666; font-size: 11px; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+    .tide-chart .window.flood { fill: #f47230; fill-opacity: 0.12; }
+    .tide-chart .window.ebb { fill: #00b894; fill-opacity: 0.12; }
+    .tide-chart .tide-line { fill: none; stroke: #257de0; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+    .tide-chart .hw-dot, .tide-chart .crosshair-dot { fill: #257de0; stroke: #fff; stroke-width: 2; }
+    .tide-chart .marker { stroke: #c2c2c2; stroke-width: 1; }
+    .tide-chart .now { stroke: #191919; stroke-width: 1; }
+    .tide-chart .crosshair { stroke: #666; stroke-width: 1; }
+    .chart-tooltip { position: absolute; pointer-events: none; background: #fff; border: 1px solid #c2c2c2;
+                     padding: 0.2rem 0.4rem; font-size: 0.8rem; white-space: nowrap; }
+    .chart-tooltip .tt-time { color: #666; }
+    td.num { font-variant-numeric: tabular-nums; text-align: right; }
+  </style>
+</head>
+<body>
+  <h1>TwRC RAT</h1>
+  <p class="note">generated {{ generated.strftime("%Y-%m-%d %H:%M UTC") }}</p>
+
+  {% for section in sections %}
+  <h2>{{ section.title }} <span class="unit">{{ section.unit }}</span></h2>
+  {% if section.note %}<p class="note">{{ section.note }}</p>{% endif %}
+  <table>
+    <tr>
+      <th class="label">risk score</th>
+      {% for col in section.columns %}<th>{{ col }}</th>{% endfor %}
+    </tr>
+    {% for row in section.grid %}
+    <tr>
+      <td class="label{% if row.hit %} hit{% endif %}">{{ row.label }}</td>
+      {% for cell in row.cells %}
+        {% if cell.band %}
+        <td class="s{{ cell.score }}{% if cell.hit %} hit{% endif %}">
+          {{ cell.band.text }}
+          {% if cell.hit %}<span class="reading">now: {{ row.hit.reading }}</span>{% endif %}
+        </td>
+        {% else %}
+        <td></td>
+        {% endif %}
+      {% endfor %}
+    </tr>
+    {% endfor %}
+  </table>
+  {% for f in section.findings %}
+  <p class="why"><strong>{{ f.label }} -> {{ f.band.score }}</strong>: {{ f.why }}
+    <span class="note">(data {{ f.timestamp.strftime("%H:%M UTC") }})</span></p>
+  {% endfor %}
+  {% if section.chart %}{% set c = section.chart %}
+  <div class="tide-chart">
+    <p class="chart-title">Richmond tide level, last 24h <span class="unit">mAOD, Environment Agency gauge 0009</span></p>
+    <svg viewBox="0 0 {{ c.width }} {{ c.height }}" role="img" tabindex="0"
+         aria-label="Richmond tide level over the last 24 hours, with high water and the flood, ebb and lock closed windows. Arrow keys step through readings."
+         data-points='{{ c.points | tojson }}' data-left="{{ c.left }}" data-right="{{ c.right }}">
+      {% for t in c.y_ticks %}
+      <line class="grid" x1="{{ c.left }}" x2="{{ c.right }}" y1="{{ t.y }}" y2="{{ t.y }}"/>
+      <text class="tick" x="{{ c.left - 6 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.label }}</text>
+      {% endfor %}
+      {% for w in c.windows %}
+      <rect class="window {{ w.kind }}" x="{{ w.x }}" y="{{ c.top }}" width="{{ w.width }}" height="{{ c.bottom - c.top }}"/>
+      <text class="chart-label" x="{{ w.label_x }}" y="{{ c.top + 13 }}" text-anchor="middle">{{ w.kind }}</text>
+      {% endfor %}
+      <text class="chart-label" x="{{ c.lock_closed_label_x }}" y="{{ c.top + 13 }}" text-anchor="middle">lock closed</text>
+      <line class="axis" x1="{{ c.left }}" x2="{{ c.right }}" y1="{{ c.bottom }}" y2="{{ c.bottom }}"/>
+      {% for t in c.x_ticks %}
+      <text class="tick" x="{{ t.x }}" y="{{ c.bottom + 16 }}" text-anchor="middle">{{ t.label }}</text>
+      {% endfor %}
+      <line class="marker" x1="{{ c.next_hw.x }}" x2="{{ c.next_hw.x }}" y1="{{ c.top }}" y2="{{ c.bottom }}"/>
+      <text class="chart-label" x="{{ c.next_hw.label_x }}" y="{{ c.top - 8 }}" text-anchor="middle">{{ c.next_hw.label }}</text>
+      <path class="tide-line" d="{{ c.line_path }}"/>
+      <circle class="hw-dot" cx="{{ c.hw.x }}" cy="{{ c.hw.y }}" r="4"/>
+      <text class="chart-label" x="{{ c.hw.label_x }}" y="{{ c.top - 8 }}" text-anchor="middle">{{ c.hw.label }}</text>
+      <line class="now" x1="{{ c.now.x }}" x2="{{ c.now.x }}" y1="{{ c.top }}" y2="{{ c.bottom }}"/>
+      <text class="chart-label" x="{{ c.now.label_x }}" y="{{ c.bottom - 6 }}" text-anchor="{{ c.now.anchor }}">now</text>
+      <line class="crosshair" y1="{{ c.top }}" y2="{{ c.bottom }}" visibility="hidden"/>
+      <circle class="crosshair-dot" r="4" visibility="hidden"/>
+    </svg>
+    <div class="chart-tooltip" hidden><strong class="tt-value"></strong> <span class="tt-time"></span></div>
+    <details>
+      <summary class="note">tide readings (24h) as a table</summary>
+      <table>
+        <tr><th class="label">time</th><th>level (mAOD)</th></tr>
+        {% for time, value in c.rows %}<tr><td class="label">{{ time }}</td><td class="num">{{ "%.3f" | format(value) }}</td></tr>{% endfor %}
+      </table>
+    </details>
+  </div>
+  {% endif %}
+  {% endfor %}
+
+  <p class="total"><strong>total risk score: {{ total_breakdown }} = {{ total }}</strong>
+    {% if total > 5 %}<span class="note">(restrictions use column 5)</span>{% endif %}</p>
+
+  <h2>Restrictions by rower category</h2>
+  <table>
+    <tr>
+      <th class="label">total risk score</th>
+      {% for col in range(6) %}<th{% if col == restriction_column %} class="col-hit col-top"{% endif %}>{{ col }}</th>{% endfor %}
+    </tr>
+    {% for r in restrictions %}{% set last_row = loop.last %}
+    <tr>
+      <td class="label">{{ r.category }}</td>
+      {% for tier, text in r.cells %}
+      <td class="{{ tier }}{% if loop.index0 == restriction_column %} col-hit{% if last_row %} col-bottom{% endif %}{% endif %}">{{ text }}</td>
+      {% endfor %}
+    </tr>
+    {% endfor %}
+  </table>
+
+  <h2>Key</h2>
+  <table>
+    {% for tier, text in restriction_key.items() %}
+    <tr><td class="{{ tier }}" style="width: 3rem"></td><td class="label">{{ text }}</td></tr>
+    {% endfor %}
+  </table>
+
+  <h2>Data transparency</h2>
+  <p class="note">every number above comes from these requests. API links show live data and may be newer than what this page used.</p>
+  <table>
+    <tr>
+      <th class="label">source</th><th class="label">API request (exact)</th><th class="label">used</th>
+      <th class="label">data time</th><th class="label">view page</th><th class="label">licence</th>
+    </tr>
+    {% for s in data_sources %}
+    <tr>
+      <td class="label">{{ s.name }}</td>
+      <td class="label url"><a href="{{ s.request_url }}">{{ s.request_url }}</a></td>
+      <td class="label">{{ s.used }}</td>
+      <td class="label">{{ s.timestamp.strftime("%Y-%m-%d %H:%M UTC") if s.timestamp else "-" }}</td>
+      <td class="label"><a href="{{ s.view_url }}">{{ s.view_url.split("//")[1].split("/")[0] }}</a></td>
+      <td class="label"><a href="{{ s.licence.url }}">{{ s.licence.name }}</a></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% for licence in licences.values() %}
+  <p class="note"><a href="{{ licence.url }}">{{ licence.attribution }}</a></p>
+  {% endfor %}
+  <script>
+    // tide chart crosshair: snaps to the nearest reading on hover / tap / arrow keys
+    document.querySelectorAll(".tide-chart").forEach((chart) => {
+      const svg = chart.querySelector("svg");
+      const points = JSON.parse(svg.dataset.points);
+      const line = svg.querySelector(".crosshair");
+      const dot = svg.querySelector(".crosshair-dot");
+      const tooltip = chart.querySelector(".chart-tooltip");
+      const viewWidth = svg.viewBox.baseVal.width;
+      let index = points.length - 1;
+
+      function show(i) {
+        index = Math.max(0, Math.min(points.length - 1, i));
+        const p = points[index];
+        line.setAttribute("x1", p.x);
+        line.setAttribute("x2", p.x);
+        dot.setAttribute("cx", p.x);
+        dot.setAttribute("cy", p.y);
+        line.setAttribute("visibility", "visible");
+        dot.setAttribute("visibility", "visible");
+        tooltip.querySelector(".tt-value").textContent = p.value.toFixed(2) + " mAOD";
+        tooltip.querySelector(".tt-time").textContent = p.time;
+        tooltip.hidden = false;
+        const scale = svg.getBoundingClientRect().width / viewWidth;
+        const left = Math.min(p.x * scale + 8, svg.clientWidth - tooltip.offsetWidth);
+        tooltip.style.left = left + "px";
+        tooltip.style.top = (svg.offsetTop + p.y * scale - tooltip.offsetHeight - 8) + "px";
+      }
+
+      function hide() {
+        line.setAttribute("visibility", "hidden");
+        dot.setAttribute("visibility", "hidden");
+        tooltip.hidden = true;
+      }
+
+      function nearest(event) {
+        const rect = svg.getBoundingClientRect();
+        const x = (event.clientX - rect.left) * viewWidth / rect.width;
+        let best = 0;
+        points.forEach((p, i) => { if (Math.abs(p.x - x) < Math.abs(points[best].x - x)) best = i; });
+        return best;
+      }
+
+      svg.addEventListener("pointermove", (e) => show(nearest(e)));
+      svg.addEventListener("pointerdown", (e) => show(nearest(e)));
+      svg.addEventListener("pointerleave", hide);
+      svg.addEventListener("focus", () => show(index));
+      svg.addEventListener("blur", hide);
+      svg.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowLeft") { show(index - 1); e.preventDefault(); }
+        if (e.key === "ArrowRight") { show(index + 1); e.preventDefault(); }
+      });
+    });
+  </script>
+</body>
+</html>
