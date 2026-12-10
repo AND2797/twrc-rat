@@ -155,6 +155,7 @@ def get_richmond_tide_chart():
         "last_high_water": last_high_water,
         "next_high_water": last_high_water + TIDE_PERIOD,  # estimate
         "reading_count": len(readings),
+        "readings": readings,  # oldest first
         "request_url": url,
     }
 

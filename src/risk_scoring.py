@@ -7,6 +7,7 @@ from risk_score_table import (
     visibility_risk,
     wind_risk,
 )
+from tide_chart import build_tide_chart
 from twrc_risk_calculator import (
     BBC_TW1_URL,
     E_NE_SECTOR,
@@ -130,7 +131,9 @@ def _flow_section(now):
         f"{tide_why}. {sensor_why}",
         flow["timestamp"],
     )
-    return _section(river_flow_risk, [finding], sources)
+    section = _section(river_flow_risk, [finding], sources)
+    section["chart"] = build_tide_chart(tide, now)
+    return section
 
 
 def _wind_section():
