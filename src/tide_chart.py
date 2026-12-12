@@ -32,7 +32,7 @@ def _x_ticks(start, end, x):
     ticks = []
     while tick <= end:
         label = tick.strftime("%d %b") if tick.hour == 0 else tick.strftime("%H:%M")
-        ticks.append({"x": x(tick), "label": label})
+        ticks.append({"x": x(tick), "label": label, "iso": tick.isoformat()})
         tick += timedelta(hours=X_TICK_EVERY_HOURS)
     return ticks
 
@@ -76,7 +76,7 @@ def build_tide_chart(tide, now):
 
     points = [
         {"x": x(r["timestamp"]), "y": y(r["value"]),
-         "time": r["timestamp"].strftime("%H:%M UTC"), "value": r["value"]}
+         "time": r["timestamp"].strftime("%H:%M UTC"), "iso": r["timestamp"].isoformat(), "value": r["value"]}
         for r in readings
     ]
     line_path = "M" + " L".join(f"{p['x']},{p['y']}" for p in points)
@@ -110,11 +110,11 @@ def build_tide_chart(tide, now):
         "y_ticks": [{"y": y(v), "label": str(v)} for v in range(y_low, y_high + 1)],
         "windows": windows,
         "lock_closed_label_x": lock_closed_label_x,
-        "hw": {"x": x(last_hw), "y": y(hw_reading["value"]), "label": hw_label,
+        "hw": {"x": x(last_hw), "y": y(hw_reading["value"]), "label": hw_label, "iso": last_hw.isoformat(),
                "label_x": _label_x(x(last_hw), hw_label, left, right)},
-        "next_hw": {"x": x(next_hw), "label": next_hw_label,
+        "next_hw": {"x": x(next_hw), "label": next_hw_label, "iso": next_hw.isoformat(),
                     "label_x": _label_x(x(next_hw), next_hw_label, left, right)},
         "now": {"x": now_x, "anchor": "end" if now_x + 40 > right else "start",
                 "label_x": now_x - 4 if now_x + 40 > right else now_x + 4},
-        "rows": [(r["timestamp"].strftime("%Y-%m-%d %H:%M UTC"), r["value"]) for r in reversed(readings)],
+        "rows": [{"timestamp": r["timestamp"], "value": r["value"]} for r in reversed(readings)],
     }

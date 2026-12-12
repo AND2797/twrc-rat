@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TwRC RAT</title>
   <style>
     body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 60rem; }
@@ -29,12 +30,20 @@
     .col-hit.col-top { border-top: 3px solid #000; }
     .col-hit.col-bottom { border-bottom: 3px solid #000; }
     .reading { display: block; font-size: 0.75rem; font-weight: normal; }
-    .total { font-size: 1.2rem; margin-top: 1.6rem; }
     td.url { word-break: break-all; font-size: 0.8rem; }
+    /* summary for rowers */
+    .score { font-size: 1.6rem; margin: 0.8rem 0 0; }
+    .breakdown { font-size: 0.9rem; margin: 0.1rem 0 0.6rem; }
+    details { margin-top: 1.2rem; }
+    details > summary { cursor: pointer; }
+    details > summary h2 { display: inline; }
+    /* wide tables and the chart scroll sideways on narrow screens instead of squashing */
+    .scroll { overflow-x: auto; }
     /* tide chart (dataviz reference palette: line = series 1, windows = series 2/3 washes) */
-    .tide-chart { position: relative; margin: 0.8rem 0 0.4rem; }
+    .tide-chart { margin: 0.8rem 0 0.4rem; }
+    .chart-scroll { position: relative; overflow-x: auto; }
     .chart-title { font-size: 0.9rem; font-weight: bold; margin: 0 0 0.2rem; }
-    .tide-chart svg { width: 100%; height: auto; display: block; font-family: system-ui, sans-serif; touch-action: pan-y; }
+    .tide-chart svg { width: 100%; min-width: 560px; height: auto; display: block; font-family: system-ui, sans-serif; touch-action: pan-y; }
     .tide-chart svg:focus { outline: 2px solid #257de0; outline-offset: 2px; }
     .tide-chart .grid { stroke: #e7e7e7; stroke-width: 1; }
     .tide-chart .axis { stroke: #c2c2c2; stroke-width: 1; }
@@ -51,85 +60,33 @@
                      padding: 0.2rem 0.4rem; font-size: 0.8rem; white-space: nowrap; }
     .chart-tooltip .tt-time { color: #666; }
     td.num { font-variant-numeric: tabular-nums; text-align: right; }
+    @media (max-width: 40rem) {
+      body { margin: 0.75rem; }
+      /* data transparency: one block per source instead of a 6-column table */
+      .sources tr:first-child { display: none; }
+      .sources, .sources tbody, .sources tr, .sources td { display: block; }
+      .sources tr { border: 1px solid #999; margin-bottom: 0.6rem; }
+      .sources td { border: none; }
+      .sources td::before { content: attr(data-label) ": "; font-weight: bold; font-size: 0.8rem; }
+    }
   </style>
 </head>
 <body>
+  {# a time in UTC; the script at the bottom rewrites it in the viewer's timezone #}
+  {% macro time_tag(dt, fmt="time") -%}
+  <time datetime="{{ dt.isoformat() }}" data-fmt="{{ fmt }}">{{ dt.strftime("%d %b %H:%M UTC" if fmt == "datetime" else "%H:%M UTC") }}</time>
+  {%- endmacro %}
+
   <h1>TwRC RAT</h1>
-  <p class="note">generated {{ generated.strftime("%Y-%m-%d %H:%M UTC") }}</p>
+  <p class="note">updated {{ time_tag(generated, "datetime") }} - <span class="tz">times in UTC</span></p>
 
-  {% for section in sections %}
-  <h2>{{ section.title }} <span class="unit">{{ section.unit }}</span></h2>
-  {% if section.note %}<p class="note">{{ section.note }}</p>{% endif %}
-  <table>
-    <tr>
-      <th class="label">risk score</th>
-      {% for col in section.columns %}<th>{{ col }}</th>{% endfor %}
-    </tr>
-    {% for row in section.grid %}
-    <tr>
-      <td class="label{% if row.hit %} hit{% endif %}">{{ row.label }}</td>
-      {% for cell in row.cells %}
-        {% if cell.band %}
-        <td class="s{{ cell.score }}{% if cell.hit %} hit{% endif %}">
-          {{ cell.band.text }}
-          {% if cell.hit %}<span class="reading">now: {{ row.hit.reading }}</span>{% endif %}
-        </td>
-        {% else %}
-        <td></td>
-        {% endif %}
-      {% endfor %}
-    </tr>
-    {% endfor %}
-  </table>
-  {% for f in section.findings %}
-  <p class="why"><strong>{{ f.label }} -> {{ f.band.score }}</strong>: {{ f.why }}
-    <span class="note">(data {{ f.timestamp.strftime("%H:%M UTC") }})</span></p>
-  {% endfor %}
-  {% if section.chart %}{% set c = section.chart %}
-  <div class="tide-chart">
-    <p class="chart-title">Richmond tide level, last 24h <span class="unit">mAOD, Environment Agency gauge 0009</span></p>
-    <svg viewBox="0 0 {{ c.width }} {{ c.height }}" role="img" tabindex="0"
-         aria-label="Richmond tide level over the last 24 hours, with high water and the flood, ebb and lock closed windows. Arrow keys step through readings."
-         data-points='{{ c.points | tojson }}' data-left="{{ c.left }}" data-right="{{ c.right }}">
-      {% for t in c.y_ticks %}
-      <line class="grid" x1="{{ c.left }}" x2="{{ c.right }}" y1="{{ t.y }}" y2="{{ t.y }}"/>
-      <text class="tick" x="{{ c.left - 6 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.label }}</text>
-      {% endfor %}
-      {% for w in c.windows %}
-      <rect class="window {{ w.kind }}" x="{{ w.x }}" y="{{ c.top }}" width="{{ w.width }}" height="{{ c.bottom - c.top }}"/>
-      <text class="chart-label" x="{{ w.label_x }}" y="{{ c.top + 13 }}" text-anchor="middle">{{ w.kind }}</text>
-      {% endfor %}
-      <text class="chart-label" x="{{ c.lock_closed_label_x }}" y="{{ c.top + 13 }}" text-anchor="middle">lock closed</text>
-      <line class="axis" x1="{{ c.left }}" x2="{{ c.right }}" y1="{{ c.bottom }}" y2="{{ c.bottom }}"/>
-      {% for t in c.x_ticks %}
-      <text class="tick" x="{{ t.x }}" y="{{ c.bottom + 16 }}" text-anchor="middle">{{ t.label }}</text>
-      {% endfor %}
-      <line class="marker" x1="{{ c.next_hw.x }}" x2="{{ c.next_hw.x }}" y1="{{ c.top }}" y2="{{ c.bottom }}"/>
-      <text class="chart-label" x="{{ c.next_hw.label_x }}" y="{{ c.top - 8 }}" text-anchor="middle">{{ c.next_hw.label }}</text>
-      <path class="tide-line" d="{{ c.line_path }}"/>
-      <circle class="hw-dot" cx="{{ c.hw.x }}" cy="{{ c.hw.y }}" r="4"/>
-      <text class="chart-label" x="{{ c.hw.label_x }}" y="{{ c.top - 8 }}" text-anchor="middle">{{ c.hw.label }}</text>
-      <line class="now" x1="{{ c.now.x }}" x2="{{ c.now.x }}" y1="{{ c.top }}" y2="{{ c.bottom }}"/>
-      <text class="chart-label" x="{{ c.now.label_x }}" y="{{ c.bottom - 6 }}" text-anchor="{{ c.now.anchor }}">now</text>
-      <line class="crosshair" y1="{{ c.top }}" y2="{{ c.bottom }}" visibility="hidden"/>
-      <circle class="crosshair-dot" r="4" visibility="hidden"/>
-    </svg>
-    <div class="chart-tooltip" hidden><strong class="tt-value"></strong> <span class="tt-time"></span></div>
-    <details>
-      <summary class="note">tide readings (24h) as a table</summary>
-      <table>
-        <tr><th class="label">time</th><th>level (mAOD)</th></tr>
-        {% for time, value in c.rows %}<tr><td class="label">{{ time }}</td><td class="num">{{ "%.3f" | format(value) }}</td></tr>{% endfor %}
-      </table>
-    </details>
-  </div>
-  {% endif %}
-  {% endfor %}
-
-  <p class="total"><strong>total risk score: {{ total_breakdown }} = {{ total }}</strong>
-    {% if total > 5 %}<span class="note">(restrictions use column 5)</span>{% endif %}</p>
-
+  <p class="score">risk score: <strong>{{ total }}</strong></p>
+  <p class="breakdown">
+    {% for b in breakdown %}{{ b.name }} {{ b.score }}{% if b.note %} ({{ b.note }}){% endif %}{% if not loop.last %} + {% endif %}{% endfor %}
+    {% if total > 5 %}<span class="note">(restrictions use column 5)</span>{% endif %}
+  </p>
   <h2>Restrictions by rower category</h2>
+  <div class="scroll">
   <table>
     <tr>
       <th class="label">total risk score</th>
@@ -144,6 +101,7 @@
     </tr>
     {% endfor %}
   </table>
+  </div>
 
   <h2>Key</h2>
   <table>
@@ -152,28 +110,140 @@
     {% endfor %}
   </table>
 
-  <h2>Data transparency</h2>
-  <p class="note">every number above comes from these requests. API links show live data and may be newer than what this page used.</p>
-  <table>
-    <tr>
-      <th class="label">source</th><th class="label">API request (exact)</th><th class="label">used</th>
-      <th class="label">data time</th><th class="label">view page</th><th class="label">licence</th>
-    </tr>
-    {% for s in data_sources %}
-    <tr>
-      <td class="label">{{ s.name }}</td>
-      <td class="label url"><a href="{{ s.request_url }}">{{ s.request_url }}</a></td>
-      <td class="label">{{ s.used }}</td>
-      <td class="label">{{ s.timestamp.strftime("%Y-%m-%d %H:%M UTC") if s.timestamp else "-" }}</td>
-      <td class="label"><a href="{{ s.view_url }}">{{ s.view_url.split("//")[1].split("/")[0] }}</a></td>
-      <td class="label"><a href="{{ s.licence.url }}">{{ s.licence.name }}</a></td>
-    </tr>
+  <details>
+    <summary><h2>How the score was worked out</h2></summary>
+    {% for section in sections %}
+    <h2>{{ section.title }} <span class="unit">{{ section.unit }}</span></h2>
+    {% if section.note %}<p class="note">{{ section.note }}</p>{% endif %}
+    <div class="scroll">
+    <table>
+      <tr>
+        <th class="label">risk score</th>
+        {% for col in section.columns %}<th>{{ col }}</th>{% endfor %}
+      </tr>
+      {% for row in section.grid %}
+      <tr>
+        <td class="label{% if row.hit %} hit{% endif %}">{{ row.label }}
+          {% if row.hit and row.hit.estimate_note %}<span class="reading">(estimated from tide times)</span>{% endif %}
+        </td>
+        {% for cell in row.cells %}
+          {% if cell.band %}
+          <td class="s{{ cell.score }}{% if cell.hit %} hit{% endif %}">
+            {{ cell.band.text }}
+            {% if cell.hit %}<span class="reading">now: {{ row.hit.reading }}</span>{% endif %}
+          </td>
+          {% else %}
+          <td></td>
+          {% endif %}
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+    {% for f in section.findings %}
+    <p class="why"><strong>{{ f.label }} -> {{ f.band.score }}</strong>:
+      {% for part in f.why %}{% if part is string %}{{ part }}{% else %}{{ time_tag(part.datetime, part.fmt) }}{% endif %}{% endfor %}
+      <span class="note">(data {{ time_tag(f.timestamp) }})</span></p>
     {% endfor %}
-  </table>
+    {% if section.chart %}{% set c = section.chart %}
+    <div class="tide-chart">
+      <p class="chart-title">Richmond tide level, last 24h <span class="unit">mAOD, Environment Agency gauge 0009</span></p>
+      <div class="chart-scroll">
+      <svg viewBox="0 0 {{ c.width }} {{ c.height }}" role="img" tabindex="0"
+           aria-label="Richmond tide level over the last 24 hours, with high water and the flood, ebb and lock closed windows. Arrow keys step through readings."
+           data-points='{{ c.points | tojson }}' data-left="{{ c.left }}" data-right="{{ c.right }}">
+        {% for t in c.y_ticks %}
+        <line class="grid" x1="{{ c.left }}" x2="{{ c.right }}" y1="{{ t.y }}" y2="{{ t.y }}"/>
+        <text class="tick" x="{{ c.left - 6 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.label }}</text>
+        {% endfor %}
+        {% for w in c.windows %}
+        <rect class="window {{ w.kind }}" x="{{ w.x }}" y="{{ c.top }}" width="{{ w.width }}" height="{{ c.bottom - c.top }}"/>
+        <text class="chart-label" x="{{ w.label_x }}" y="{{ c.top + 13 }}" text-anchor="middle">{{ w.kind }}</text>
+        {% endfor %}
+        <text class="chart-label" x="{{ c.lock_closed_label_x }}" y="{{ c.top + 13 }}" text-anchor="middle">lock closed</text>
+        <line class="axis" x1="{{ c.left }}" x2="{{ c.right }}" y1="{{ c.bottom }}" y2="{{ c.bottom }}"/>
+        {% for t in c.x_ticks %}
+        <text class="tick" x="{{ t.x }}" y="{{ c.bottom + 16 }}" text-anchor="middle"
+              data-fmt="tick" data-datetime="{{ t.iso }}">{{ t.label }}</text>
+        {% endfor %}
+        <line class="marker" x1="{{ c.next_hw.x }}" x2="{{ c.next_hw.x }}" y1="{{ c.top }}" y2="{{ c.bottom }}"/>
+        <text class="chart-label" x="{{ c.next_hw.label_x }}" y="{{ c.top - 8 }}" text-anchor="middle"
+              data-fmt="time" data-datetime="{{ c.next_hw.iso }}" data-prefix="next HW ~" data-suffix=" (est.)">{{ c.next_hw.label }}</text>
+        <path class="tide-line" d="{{ c.line_path }}"/>
+        <circle class="hw-dot" cx="{{ c.hw.x }}" cy="{{ c.hw.y }}" r="4"/>
+        <text class="chart-label" x="{{ c.hw.label_x }}" y="{{ c.top - 8 }}" text-anchor="middle"
+              data-fmt="time" data-datetime="{{ c.hw.iso }}" data-prefix="HW ">{{ c.hw.label }}</text>
+        <line class="now" x1="{{ c.now.x }}" x2="{{ c.now.x }}" y1="{{ c.top }}" y2="{{ c.bottom }}"/>
+        <text class="chart-label" x="{{ c.now.label_x }}" y="{{ c.bottom - 6 }}" text-anchor="{{ c.now.anchor }}">now</text>
+        <line class="crosshair" y1="{{ c.top }}" y2="{{ c.bottom }}" visibility="hidden"/>
+        <circle class="crosshair-dot" r="4" visibility="hidden"/>
+      </svg>
+      <div class="chart-tooltip" hidden><strong class="tt-value"></strong> <span class="tt-time"></span></div>
+      </div>
+      <details>
+        <summary class="note">tide readings (24h) as a table</summary>
+        <table>
+          <tr><th class="label">time</th><th>level (mAOD)</th></tr>
+          {% for r in c.rows %}<tr><td class="label">{{ time_tag(r.timestamp, "datetime") }}</td><td class="num">{{ "%.3f" | format(r.value) }}</td></tr>{% endfor %}
+        </table>
+      </details>
+    </div>
+    {% endif %}
+    {% endfor %}
+  </details>
+
+  <details>
+    <summary><h2>Data transparency</h2></summary>
+    <p class="note">every number above comes from these requests. API links show live data and may be newer than what this page used.</p>
+    <table class="sources">
+      <tr>
+        <th class="label">source</th><th class="label">API request (exact)</th><th class="label">used</th>
+        <th class="label">data time</th><th class="label">view page</th><th class="label">licence</th>
+      </tr>
+      {% for s in data_sources %}
+      <tr>
+        <td class="label" data-label="source">{{ s.name }}</td>
+        <td class="label url" data-label="API request"><a href="{{ s.request_url }}">{{ s.request_url }}</a></td>
+        <td class="label" data-label="used">{{ s.used }}</td>
+        <td class="label" data-label="data time">{{ time_tag(s.timestamp, "datetime") if s.timestamp else "-" }}</td>
+        <td class="label" data-label="view page"><a href="{{ s.view_url }}">{{ s.view_url.split("//")[1].split("/")[0] }}</a></td>
+        <td class="label" data-label="licence"><a href="{{ s.licence.url }}">{{ s.licence.name }}</a></td>
+      </tr>
+      {% endfor %}
+    </table>
+  </details>
   {% for licence in licences.values() %}
   <p class="note"><a href="{{ licence.url }}">{{ licence.attribution }}</a></p>
   {% endfor %}
   <script>
+    // local time: rewrite every UTC time in the viewer's timezone (without JS the UTC text stays)
+    const formats = {
+      time: new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" }),
+      datetime: new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
+      date: new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }),
+    };
+    const localTime = (iso, fmt) => formats[fmt].format(new Date(iso));
+
+    document.querySelectorAll("time[data-fmt]").forEach((el) => {
+      el.textContent = localTime(el.dateTime, el.dataset.fmt);
+    });
+    document.querySelectorAll("text[data-fmt='time']").forEach((el) => {
+      el.textContent = (el.dataset.prefix || "") + localTime(el.dataset.datetime, "time") + (el.dataset.suffix || "");
+    });
+    // chart ticks: local midnight shows the date, the first tick of a new local day shows date + time
+    let previousDate = null;
+    document.querySelectorAll("text[data-fmt='tick']").forEach((el) => {
+      const date = localTime(el.dataset.datetime, "date");
+      const time = localTime(el.dataset.datetime, "time");
+      if (time === "00:00") el.textContent = date;
+      else if (previousDate !== null && date !== previousDate) el.textContent = date + " " + time;
+      else el.textContent = time;
+      previousDate = date;
+    });
+    document.querySelectorAll(".tz").forEach((el) => {
+      el.textContent = "times in your local time (" + Intl.DateTimeFormat().resolvedOptions().timeZone + ")";
+    });
+
     // tide chart crosshair: snaps to the nearest reading on hover / tap / arrow keys
     document.querySelectorAll(".tide-chart").forEach((chart) => {
       const svg = chart.querySelector("svg");
@@ -194,7 +264,7 @@
         line.setAttribute("visibility", "visible");
         dot.setAttribute("visibility", "visible");
         tooltip.querySelector(".tt-value").textContent = p.value.toFixed(2) + " mAOD";
-        tooltip.querySelector(".tt-time").textContent = p.time;
+        tooltip.querySelector(".tt-time").textContent = localTime(p.iso, "time");
         tooltip.hidden = false;
         const scale = svg.getBoundingClientRect().width / viewWidth;
         const left = Math.min(p.x * scale + 8, svg.clientWidth - tooltip.offsetWidth);

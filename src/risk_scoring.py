@@ -10,7 +10,6 @@ from risk_score_table import (
 from tide_chart import build_tide_chart
 from twrc_risk_calculator import (
     BBC_TW1_URL,
-    E_NE_SECTOR,
     KINGSTON_BACKUP,
     KINGSTON_PRIMARY,
     LICENCES,
@@ -22,8 +21,8 @@ from twrc_risk_calculator import (
     get_wind_conditions,
 )
 
-TIME_FMT = "%H:%M UTC"
-DATE_TIME_FMT = "%Y-%m-%d %H:%M UTC"
+COMPASS_POINTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+FLOW_SENSOR_USED_FMT = "%Y-%m-%d %H:%M UTC"
 
 
 def match_band(bands, value):
@@ -40,13 +39,19 @@ def _match_category(bands, value):
     return next(band for band in bands if band["match"] == value)
 
 
-def _ago(then, now):
-    minutes = int((now - then).total_seconds() // 60)
-    return f"{minutes // 60}h{minutes % 60:02d} ago"
+def _compass(degrees):
+    """8-point compass direction, e.g. 222 -> SW."""
+    return COMPASS_POINTS[round(degrees / 45) % 8]
 
 
-def _finding(row, band, reading, why, timestamp):
-    return {"row": row, "band": band, "reading": reading, "why": why, "timestamp": timestamp}
+def _time(dt, fmt="time"):
+    """a time inside a why line; the template shows it in the viewer's local time. fmt: time | datetime."""
+    return {"datetime": dt, "fmt": fmt}
+
+
+def _finding(name, row, band, reading, why, timestamp):
+    """why: list of parts, each a string or a _time()."""
+    return {"name": name, "row": row, "band": band, "reading": reading, "why": why, "timestamp": timestamp}
 
 
 def _source(name, request_url, used, timestamp, view_url, licence):
@@ -86,23 +91,28 @@ def _flow_section(now):
         raise RuntimeError("could not determine richmond tide status")
 
     row = tide["tide_status"]
-    last_hw = tide["last_high_water"].strftime(TIME_FMT)
-    next_hw = tide["next_high_water"].strftime(TIME_FMT)
+    last_hw, next_hw = tide["last_high_water"], tide["next_high_water"]
     tide_why = {
-        "ebb": f"ebb: last high water {last_hw} ({_ago(tide['last_high_water'], now)}), within 2h after",
-        "flood": f"flood: next high water ~{next_hw}, within 2h before",
-        "richmond_lock_closed": (
-            f"lock closed (est.): last high water {last_hw} ({_ago(tide['last_high_water'], now)}), "
-            f"next ~{next_hw}; outside the 2h either side"
-        ),
+        "ebb": ["ebb tide: within 2h after high water at ", _time(last_hw)],
+        "flood": ["flood tide: within 2h before high water at ~", _time(next_hw)],
+        "richmond_lock_closed": [
+            "Richmond lock probably closed (estimate: more than 2h from high water, last ",
+            _time(last_hw), ", next ~", _time(next_hw), ")",
+        ],
     }[row]
+    estimate_note = {"ebb": "ebb tide, est.", "flood": "flood tide, est.",
+                     "richmond_lock_closed": "lock closed, est."}[row]
     stale = flow["primary_last_reading"]
     if flow["sensor"] == "backup":
-        stale_text = stale.strftime(DATE_TIME_FMT) if stale else "never"
-        sensor_why = f"flow from Kingston backup sensor (primary last reading {stale_text})"
-        primary_used = f"skipped: last reading {stale_text} is over 1h old" if stale else "skipped: no readings"
+        if stale:
+            sensor_why = [". using the backup flow sensor, the main one has had no data since ",
+                          _time(stale, "datetime")]
+            primary_used = f"skipped: last reading {stale.strftime(FLOW_SENSOR_USED_FMT)} is over 1h old"
+        else:
+            sensor_why = [". using the backup flow sensor, the main one has no readings"]
+            primary_used = "skipped: no readings"
     else:
-        sensor_why = "flow from Kingston primary sensor"
+        sensor_why = [". using the main Kingston flow sensor"]
         primary_used = f"{flow['primary_value']:.1f} m3/s"
 
     sources = [_source(
@@ -118,19 +128,21 @@ def _flow_section(now):
         "Richmond tide level",
         tide["request_url"],
         f"{tide['reading_count']} readings, latest {tide['level_maod']:.2f} mAOD, "
-        f"last high water {last_hw}",
+        f"last high water {last_hw.strftime('%H:%M UTC')}",
         tide["timestamp"],
         THAMES_CONDITIONS_SENSOR_URL.format(measure=RICHMOND_TIDE),
         "ea",
     ))
 
     finding = _finding(
+        "river flow",
         row,
         match_band(river_flow_risk["rows"][row]["bands"], flow["flow_m3s"]),
         f"{flow['flow_m3s']:.1f} m3/s",
-        f"{tide_why}. {sensor_why}",
+        [*tide_why, f". Kingston flow {flow['flow_m3s']:.1f} m3/s", *sensor_why],
         flow["timestamp"],
     )
+    finding["estimate_note"] = estimate_note
     section = _section(river_flow_risk, [finding], sources)
     section["chart"] = build_tide_chart(tide, now)
     return section
@@ -138,16 +150,14 @@ def _flow_section(now):
 
 def _wind_section():
     wind = get_wind_conditions()
-    low, high = E_NE_SECTOR
     row = wind["sector"]
     finding = _finding(
+        "wind",
         row,
         match_band(wind_risk["rows"][row]["bands"], wind["gust_kmh"]),
         f"gust {wind['gust_kmh']:.0f} km/h",
-        (
-            f"gust {wind['gust_kmh']:.0f} km/h (mean {wind['speed_kmh']:.0f}) "
-            f"from {wind['direction_deg']:.0f}° -> {row} (E/NE = {low}-{high}°)"
-        ),
+        [f"gusts {wind['gust_kmh']:.0f} km/h from the {_compass(wind['direction_deg'])} "
+         f"(average {wind['speed_kmh']:.0f} km/h)"],
         wind["timestamp"],
     )
     source = _source(
@@ -163,17 +173,19 @@ def _visibility_section():
     light = "day" if vis["is_day"] else "low light/night"
     findings = [
         _finding(
+            "visibility",
             "fog_mist_rain",
             match_band(visibility_risk["rows"]["fog_mist_rain"]["bands"], vis["visibility_m"]),
             f"{vis['visibility_m']:.0f} m",
-            f"Open-Meteo visibility {vis['visibility_m']:.0f} m",
+            [f"visibility {vis['visibility_m']:.0f} m"],
             vis["timestamp"],
         ),
         _finding(
+            "light",
             "lighting",
             _match_category(visibility_risk["rows"]["lighting"]["bands"], light),
             light,
-            f"Open-Meteo is_day = {int(vis['is_day'])} -> {light}",
+            ["daylight" if vis["is_day"] else "dark"],
             vis["timestamp"],
         ),
     ]
@@ -187,12 +199,13 @@ def _visibility_section():
 def assess():
     now = datetime.now(timezone.utc)
     sections = [_flow_section(now), _wind_section(), _visibility_section()]
-    scores = [f["band"]["score"] for s in sections for f in s["findings"]]
-    total = sum(scores)
+    findings = [f for s in sections for f in s["findings"]]
+    total = sum(f["band"]["score"] for f in findings)
     return {
         "sections": sections,
         "total": total,
-        "total_breakdown": " + ".join(str(s) for s in scores),
+        "breakdown": [{"name": f["name"], "score": f["band"]["score"], "note": f.get("estimate_note")}
+                      for f in findings],
         "restriction_column": min(total, 5),
         "restrictions": restrictions,
         "restriction_key": restriction_key,
@@ -207,7 +220,9 @@ if __name__ == "__main__":
     for section in result["sections"]:
         for f in section["findings"]:
             print(f"{section['title']} | {f['label']} | {f['band']['text']} -> {f['band']['score']}")
-            print(f"    why: {f['why']}")
-    print(f"total: {result['total_breakdown']} = {result['total']}")
+            why = "".join(p if isinstance(p, str) else p["datetime"].strftime("%Y-%m-%d %H:%M UTC")
+                          for p in f["why"])
+            print(f"    why: {why}")
+    print(f"total: {result['total']}")
     for source in result["data_sources"]:
         print(f"source: {source['name']} | {source['used']} | {source['request_url']}")
